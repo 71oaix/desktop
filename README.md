@@ -2,6 +2,8 @@
 
 A local-first **Rust + Tauri 2** application with a **React, TypeScript and Mantine** interface. It manages an external [Coding Tools MCP](https://github.com/xyTom/coding-tools-mcp) Python process. The Python server, MCP protocol, tools, permissions and OAuth implementation remain unchanged in their own repository.
 
+Personal Edition: [项目意图](docs/intention/intention.md) · [行为规格](docs/specification/specification.md) · [实现与验证](docs/implementation/implementation.md).
+
 ## First run
 
 1. Install a native desktop bundle, or build one below.
