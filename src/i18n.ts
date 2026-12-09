@@ -19,6 +19,23 @@ const zh: Record<string, string> = {
     "未找到 zrok v2 可执行文件。本地 MCP 仍可用。",
   "zrok did not confirm the configured public address. Check the reserved name and HTTPS origin.":
     "zrok 未确认配置的公网地址，请检查保留名称和 HTTPS 地址。",
+  "Enter a valid zrok namespace and reserved name":
+    "请输入有效的 zrok 命名空间和保留名称",
+  "Choose the absolute path to an installed zrok v2 executable":
+    "请选择已安装的 zrok v2 可执行文件的绝对路径",
+  "Select a native zrok v2 .exe file": "请选择原生 zrok v2 .exe 可执行文件",
+  "zrok has not confirmed an active reserved endpoint":
+    "zrok 尚未确认保留地址正在使用",
+  "zrok reservation check timed out or failed. No share was started.":
+    "zrok 保留名称核验超时或失败，未启动共享。",
+  "zrok account not enabled or unauthorized. Local MCP remains available.":
+    "zrok 账号环境未启用或未获授权。本地 MCP 仍可用。",
+  "zrok reserved name unavailable. Local MCP remains available.":
+    "zrok 保留名称不可用。本地 MCP 仍可用。",
+  "zrok exited before confirming the configured public address. Check the account and reserved name.":
+    "zrok 在确认公网地址前已退出。请检查账号和保留名称。",
+  "The local zrok process stopped, but remote share release is not confirmed. Check the reserved name before retrying.":
+    "本地 zrok 进程已停止，但远端共享是否释放尚未确认。重试前请检查保留名称。",
   "Install core": "安装核心",
   "First setup needs internet to download the Core and, if needed, Python.":
     "首次设置需要联网下载核心，并在需要时下载 Python。",

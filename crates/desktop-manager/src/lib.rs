@@ -7,8 +7,8 @@ pub mod runtime;
 pub mod storage;
 pub mod supervisor;
 pub mod tunnel;
-mod zrok;
 #[cfg(windows)]
 mod windows_ports;
+mod zrok;
 pub use runtime::Manager;
 pub type Error = anyhow::Error;

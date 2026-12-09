@@ -118,8 +118,18 @@ impl ManagedProcess {
     pub(crate) fn spawn_inherited(command: &mut Command) -> Result<Self> {
         Self::spawn_inner(command, None, false)
     }
-    pub(crate) fn spawn_zrok(command: &mut Command, log: PathBuf, secrets: Secrets, supervised: bool, origin: &str) -> Result<Self> {
-        Self::spawn_inner(command, Some((log, secrets, Some(origin.to_owned()))), supervised)
+    pub(crate) fn spawn_zrok(
+        command: &mut Command,
+        log: PathBuf,
+        secrets: Secrets,
+        supervised: bool,
+        origin: &str,
+    ) -> Result<Self> {
+        Self::spawn_inner(
+            command,
+            Some((log, secrets, Some(origin.to_owned()))),
+            supervised,
+        )
     }
     fn spawn_inner(
         command: &mut Command,
@@ -197,7 +207,9 @@ impl ManagedProcess {
                         if !pending.is_empty() && !discard {
                             let text = render(&pending);
                             if let Ok(_g) = lock.lock() {
-                                if !text.is_empty() { let _ = append_log(&path, &text); }
+                                if !text.is_empty() {
+                                    let _ = append_log(&path, &text);
+                                }
                             }
                         }
                         break;
@@ -213,7 +225,9 @@ impl ManagedProcess {
                                 render(&pending)
                             };
                             if let Ok(_g) = lock.lock() {
-                                if !text.is_empty() { let _ = append_log(&path, &text); }
+                                if !text.is_empty() {
+                                    let _ = append_log(&path, &text);
+                                }
                             }
                             pending.clear();
                             discard = false;
@@ -233,7 +247,13 @@ impl ManagedProcess {
                 lock.clone(),
                 zrok_origin.clone(),
             );
-            let stderr = pipe(child.stderr.take().unwrap(), log, secrets, lock, zrok_origin);
+            let stderr = pipe(
+                child.stderr.take().unwrap(),
+                log,
+                secrets,
+                lock,
+                zrok_origin,
+            );
             vec![stdout, stderr]
         } else {
             vec![]
@@ -447,7 +467,9 @@ impl ManagedProcess {
                     thread::sleep(Duration::from_millis(40));
                 }
                 #[cfg(windows)]
-                if expected_graceful && !self.succeeded() { graceful_failed = true; }
+                if expected_graceful && !self.succeeded() {
+                    graceful_failed = true;
+                }
                 self.metrics();
             }
             #[cfg(windows)]
@@ -491,6 +513,12 @@ impl ManagedProcess {
             // Every independently signaled PID still requires its original birth time.
             self.refresh_processes();
             for (pid, start) in self.descendants.iter().rev() {
+                // Windows zrok lives in a kill-on-close Job. If something is
+                // outside that Job it is not ours to signal, even if observed.
+                #[cfg(windows)]
+                if self.supervised {
+                    break;
+                }
                 if Self::identity_matches(&self.system, *pid, *start) {
                     if let Some(p) = self.system.process(Pid::from_u32(*pid)) {
                         let _ = p.kill();
@@ -526,7 +554,9 @@ impl ManagedProcess {
                 .map_err(|_| anyhow::anyhow!("Log reader failed"))?;
         }
         #[cfg(windows)]
-        if graceful_failed { bail!("The local zrok process stopped, but remote share release is not confirmed. Check the reserved name before retrying."); }
+        if graceful_failed {
+            bail!("The local zrok process stopped, but remote share release is not confirmed. Check the reserved name before retrying.");
+        }
         Ok(())
     }
 }

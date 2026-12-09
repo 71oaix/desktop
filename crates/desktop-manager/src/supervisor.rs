@@ -141,55 +141,97 @@ pub(crate) const ZROK_ARGUMENT: &str = "--desktop-zrok-supervise";
 // a private child process group, with the parent's Job covering both processes.
 // A clean stop gives the provider a chance to release its own remote mapping.
 #[cfg(windows)]
-fn run_zrok_windows(mut args: impl Iterator<Item=std::ffi::OsString>) -> anyhow::Result<i32> {
-    use std::{io::Read, os::windows::process::CommandExt, process::{Command,Stdio},
-        sync::mpsc, thread, time::{Duration, Instant}};
-    use windows_sys::Win32::System::Console::{AllocConsole, GetConsoleProcessList, GetConsoleWindow,
-        GenerateConsoleCtrlEvent,CTRL_BREAK_EVENT};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow,SW_HIDE};
-    use anyhow::{bail,Context};
-    let exe=args.next().context("missing provider executable")?;
-    if !std::path::Path::new(&exe).is_absolute() { bail!("provider path is not absolute"); }
-    let args:Vec<_>=args.collect();
-    if args.len()!=7 || args[0]!="share" || args[1]!="public" || args[3]!="--headless"
-        || args[4]!="--force-local" || args[5]!="--name-selection" { bail!("invalid provider invocation"); }
+fn run_zrok_windows(mut args: impl Iterator<Item = std::ffi::OsString>) -> anyhow::Result<i32> {
+    use anyhow::{bail, Context};
+    use std::{
+        io::Read,
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+    use windows_sys::Win32::System::Console::{
+        AllocConsole, GenerateConsoleCtrlEvent, GetConsoleProcessList, GetConsoleWindow,
+        CTRL_BREAK_EVENT,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+    let exe = args.next().context("missing provider executable")?;
+    if !std::path::Path::new(&exe).is_absolute() {
+        bail!("provider path is not absolute");
+    }
+    let args: Vec<_> = args.collect();
+    if args.len() != 7
+        || args[0] != "share"
+        || args[1] != "public"
+        || args[3] != "--headless"
+        || args[4] != "--force-local"
+        || args[5] != "--name-selection"
+    {
+        bail!("invalid provider invocation");
+    }
     // Never borrow or manipulate the user's terminal. In a console-less GUI
     // process allocate our own; a hidden-console launch already has one.
     use std::os::windows::io::AsHandle;
     // AllocConsole may initialize standard handles; duplicate the supervision
     // pipes first so GUI and console-subsystem hosts follow the same contract.
     let mut control = std::fs::File::from(std::io::stdin().as_handle().try_clone_to_owned()?);
-    let out=std::io::stdout().as_handle().try_clone_to_owned()?;
-    let err=std::io::stderr().as_handle().try_clone_to_owned()?;
-    let mut ids=[0u32;1];
+    let out = std::io::stdout().as_handle().try_clone_to_owned()?;
+    let err = std::io::stderr().as_handle().try_clone_to_owned()?;
+    let mut ids = [0u32; 1];
     unsafe {
-        let count=GetConsoleProcessList(ids.as_mut_ptr(),1);
-        if count==0 {
-            if AllocConsole()==0 { bail!("could not allocate a private provider console"); }
-            let hwnd=GetConsoleWindow();
-            if !hwnd.is_null() { ShowWindow(hwnd,SW_HIDE); }
-        } else if count!=1 || ids[0]!=std::process::id() {
+        let count = GetConsoleProcessList(ids.as_mut_ptr(), 1);
+        if count == 0 {
+            if AllocConsole() == 0 {
+                bail!("could not allocate a private provider console");
+            }
+            let hwnd = GetConsoleWindow();
+            if !hwnd.is_null() {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+        } else if count != 1 || ids[0] != std::process::id() {
             bail!("provider console is not private");
         }
     }
-    let mut child=Command::new(exe).args(args).creation_flags(0x00000200) // CREATE_NEW_PROCESS_GROUP
-        .stdin(Stdio::null()).stdout(Stdio::from(out)).stderr(Stdio::from(err)).spawn()?;
-    let (done,stop)=mpsc::channel();
-    thread::spawn(move || { let mut byte=[0u8;1]; let _=control.read(&mut byte); let _=done.send(()); });
+    let mut child = Command::new(exe)
+        .args(args)
+        .creation_flags(0x00000200) // CREATE_NEW_PROCESS_GROUP
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::from(err))
+        .spawn()?;
+    let (done, stop) = mpsc::channel();
+    thread::spawn(move || {
+        let mut byte = [0u8; 1];
+        let _ = control.read(&mut byte);
+        let _ = done.send(());
+    });
     loop {
-        if let Some(status)=child.try_wait()? { return Ok(status.code().unwrap_or(1)); }
-        if stop.recv_timeout(Duration::from_millis(50)).is_ok() { break; }
+        if let Some(status) = child.try_wait()? {
+            return Ok(status.code().unwrap_or(1));
+        }
+        if stop.recv_timeout(Duration::from_millis(50)).is_ok() {
+            break;
+        }
     }
     // child holds a process handle and owns a distinct, nonzero process group.
     // Do not send to PID zero (broadcast) or to any other existing share.
-    let pid=child.id();
-    if pid==0 || unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT,pid) }==0 {
-        let _=child.kill(); let _=child.wait(); return Ok(73);
+    let pid = child.id();
+    if pid == 0 || unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) } == 0 {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(73);
     }
-    let until=Instant::now()+Duration::from_secs(6);
+    let until = Instant::now() + Duration::from_secs(6);
     loop {
-        if let Some(status)=child.try_wait()? { return Ok(if status.success() {0} else {73}); }
-        if Instant::now()>=until { let _=child.kill(); let _=child.wait(); return Ok(73); }
+        if let Some(status) = child.try_wait()? {
+            return Ok(if status.success() { 0 } else { 73 });
+        }
+        if Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(73);
+        }
         thread::sleep(Duration::from_millis(40));
     }
 }

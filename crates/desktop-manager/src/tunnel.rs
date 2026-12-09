@@ -91,7 +91,9 @@ pub(crate) fn spawn_supervised(
     state: &Path,
     supervisor: Option<&Path>,
 ) -> Result<ManagedProcess> {
-    if w.access == "zrok" { return crate::zrok::spawn(w, secrets, state, supervisor); }
+    if w.access == "zrok" {
+        return crate::zrok::spawn(w, secrets, state, supervisor);
+    }
     let executable = find_program("cloudflared")
         .context("Cloudflare connector is not installed. Local MCP remains available.")?;
     let mut cmd = isolated_command(&executable, supervisor);
@@ -139,7 +141,9 @@ pub(crate) fn wait_connected(
     state: &Path,
 ) -> Result<String> {
     let log = state.join("tunnel.log");
-    if w.access == "zrok" { return crate::zrok::wait_connected(process, w, secrets, &log); }
+    if w.access == "zrok" {
+        return crate::zrok::wait_connected(process, w, secrets, &log);
+    }
     let pattern = regex::Regex::new(r"https://[a-z0-9-]+\.trycloudflare\.com").unwrap();
     let deadline = Instant::now() + Duration::from_secs(25);
     let mut public = w.public_url.trim_end_matches('/').to_owned();

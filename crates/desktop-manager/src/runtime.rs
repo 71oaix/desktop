@@ -204,7 +204,9 @@ fn validate_access(w: &Workspace, starting: bool) -> Result<()> {
     if w.access == "quick" && w.auth == "oauth" {
         bail!("OAuth needs a fixed public address. Choose a named tunnel or bearer authentication for a temporary tunnel.");
     }
-    if ["named", "frp", "zrok"].contains(&w.access.as_str()) && (starting || !w.public_url.is_empty()) {
+    if ["named", "frp", "zrok"].contains(&w.access.as_str())
+        && (starting || !w.public_url.is_empty())
+    {
         tunnel::validate_public_url(&w.public_url)?;
     }
     if !w.core_command.is_empty() && w.core_command[0].trim().is_empty() {
@@ -812,7 +814,12 @@ impl Manager {
         }
         self.update(slot, |s| {
             s.public_state = "connecting".into();
-            s.public_message = if w.access == "zrok" { "Connecting zrok; local MCP is ready" } else { "Connecting Cloudflare; local MCP is ready" }.into();
+            s.public_message = if w.access == "zrok" {
+                "Connecting zrok; local MCP is ready"
+            } else {
+                "Connecting Cloudflare; local MCP is ready"
+            }
+            .into();
             s.public_endpoint.clear();
         });
         let result = (|| -> Result<String> {
@@ -1202,8 +1209,10 @@ impl Manager {
     ) -> Result<String> {
         // Never send MCP credentials to a user-entered zrok origin until the
         // owned provider confirmed that exact endpoint and is still running.
-        if w.access == "zrok" && (session.public_url.is_empty()
-            || !session.tunnel.as_mut().is_some_and(|child| child.alive())) {
+        if w.access == "zrok"
+            && (session.public_url.is_empty()
+                || !session.tunnel.as_mut().is_some_and(|child| child.alive()))
+        {
             bail!("zrok has not confirmed an active reserved endpoint");
         }
         let mut active = w.clone();
