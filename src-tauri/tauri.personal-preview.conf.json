@@ -16,6 +16,7 @@
   },
   "bundle": {
     "targets": ["nsis"],
+    "useLocalToolsDir": true,
     "windows": {
       "nsis": { "installMode": "currentUser" }
     }
