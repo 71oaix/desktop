@@ -7,6 +7,7 @@ pub mod runtime;
 pub mod storage;
 pub mod supervisor;
 pub mod tunnel;
+mod zrok;
 #[cfg(windows)]
 mod windows_ports;
 pub use runtime::Manager;

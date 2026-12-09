@@ -1,5 +1,24 @@
 export type Language = "en" | "zh";
 const zh: Record<string, string> = {
+  "Reserved zrok v2 tunnel": "zrok v2 保留名称隧道",
+  "Use an existing zrok account and reserved name. Desktop manages only its own tunnel.":
+    "使用现有 zrok 账号和保留名称。Desktop 只管理它启动的隧道。",
+  "zrok v2 executable": "zrok v2 可执行文件",
+  "zrok namespace": "zrok 命名空间",
+  "Reserved zrok name": "zrok 保留名称",
+  "Enter the zrok executable, namespace, reserved name and HTTPS URL.":
+    "请填写 zrok 可执行文件、命名空间、保留名称和 HTTPS 地址。",
+  "Connecting zrok; local MCP is ready": "正在连接 zrok；本地 MCP 已就绪",
+  "zrok process exited. Local MCP is still available; retry public access.":
+    "zrok 进程已退出。本地 MCP 仍可用，可重试公网连接。",
+  "zrok name is not confirmed reserved and available. No share was started.":
+    "未能确认此 zrok 名称已保留且未占用。未启动共享。",
+  "Cannot verify the reserved zrok name. Check the account, namespace and controller connection.":
+    "无法核验 zrok 保留名称。请检查账号、命名空间和控制器连接。",
+  "zrok v2 executable not found. Local MCP remains available.":
+    "未找到 zrok v2 可执行文件。本地 MCP 仍可用。",
+  "zrok did not confirm the configured public address. Check the reserved name and HTTPS origin.":
+    "zrok 未确认配置的公网地址，请检查保留名称和 HTTPS 地址。",
   "Install core": "安装核心",
   "First setup needs internet to download the Core and, if needed, Python.":
     "首次设置需要联网下载核心，并在需要时下载 Python。",
