@@ -163,6 +163,7 @@ fn main() {
     ];
     let w = reopened.save_workspace(w, None).unwrap();
     let status = reopened.start(&w.id).unwrap();
+    let running_pid = status.pid;
     assert_eq!(status.public_state, "connected");
     assert_eq!(status.local_state, "ready");
     assert_eq!(status.public_endpoint, "https://fixture.example.test/mcp");
@@ -183,6 +184,19 @@ fn main() {
             "late provider exit was not observed"
         );
         thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::remove_file(&crash).unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(45);
+    loop {
+        reopened.refresh();
+        let status = reopened.snapshot().statuses.remove(0);
+        if status.public_state == "connected" {
+            assert_eq!(status.public_endpoint, "https://fixture.example.test/mcp");
+            assert_eq!(status.pid, running_pid);
+            break;
+        }
+        assert!(std::time::Instant::now() < until, "zrok did not reconnect");
+        thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(reopened.stop(&w.id).unwrap().state, "stopped");
     println!("zrok provider: native fixture lifecycle, auth, reservation, old config and fixed port passed");

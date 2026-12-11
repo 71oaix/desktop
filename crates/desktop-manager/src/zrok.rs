@@ -31,11 +31,17 @@ pub(crate) fn log_line(line: &str, origin: &str, awaiting: &mut bool) -> &'stati
         .replace("\\n", "\n");
     let marker = "access your zrok share at the following endpoints:";
     let same_origin = |value: &str| {
-        // Compare the parsed origin and reject paths/credentials, including
-        // extra slashes; HTTPS host case and an explicit default port may vary.
         let received = value.trim().trim_matches('"');
-        crate::tunnel::validate_public_url(received).is_ok()
-            && url::Url::parse(received).ok() == url::Url::parse(origin).ok()
+        url::Url::parse(origin).is_ok_and(|expected| {
+            // zrok can report a bare hostname for its default HTTPS frontend.
+            let bare_hostname = expected.port().is_none()
+                && expected
+                    .host_str()
+                    .is_some_and(|host| received.eq_ignore_ascii_case(host));
+            bare_hostname
+                || (crate::tunnel::validate_public_url(received).is_ok()
+                    && url::Url::parse(received).ok() == Some(expected))
+        })
     };
     if let Some((_, list)) = expanded.split_once(marker) {
         *awaiting = true;
@@ -251,6 +257,29 @@ pub(crate) fn wait_connected(
 #[cfg(test)]
 mod zrok_test {
     use super::*;
+
+    #[test]
+    fn accepts_bare_hostname_reported_by_zrok_v2() {
+        let marker = "access your zrok share at the following endpoints:";
+        let mut pending = false;
+        let origin = "https://demo.example.test";
+
+        assert_eq!(log_line(" demo.example.test", origin, &mut pending), "");
+        for endpoint in ["demo.example.test.other.test", "demo.example.test/mcp"] {
+            assert_eq!(log_line(marker, origin, &mut pending), "");
+            assert_eq!(log_line(endpoint, origin, &mut pending), "");
+        }
+        let nondefault = "https://demo.example.test:8443";
+        assert_eq!(log_line(marker, nondefault, &mut pending), "");
+        assert_eq!(log_line("demo.example.test", nondefault, &mut pending), "");
+
+        assert_eq!(log_line(marker, origin, &mut pending), "");
+        assert_eq!(
+            log_line(" demo.example.test", origin, &mut pending),
+            "zrok: reserved endpoint ready\n"
+        );
+    }
+
     #[test]
     fn filters_readiness_and_sensitive_provider_output() {
         let origin = "https://demo.example.test";
@@ -271,8 +300,18 @@ mod zrok_test {
             ),
             "zrok: reserved endpoint ready\n"
         );
-        assert_eq!(log_line("access your zrok share at the following endpoints:", origin, &mut pending), "");
-        assert_eq!(log_line("https://demo.example.test///", origin, &mut pending), "");
+        assert_eq!(
+            log_line(
+                "access your zrok share at the following endpoints:",
+                origin,
+                &mut pending
+            ),
+            ""
+        );
+        assert_eq!(
+            log_line("https://demo.example.test///", origin, &mut pending),
+            ""
+        );
         let ready = r#"{"level":"info","msg":"access your zrok share at the following endpoints:\n https://demo.example.test"}"#;
         assert_eq!(
             log_line(ready, origin, &mut pending),

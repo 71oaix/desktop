@@ -20,6 +20,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const ZROK_RETRY_DELAY: Duration = Duration::from_secs(30);
+
 #[derive(Default)]
 struct Session {
     runtime: Option<ManagedProcess>,
@@ -28,6 +30,7 @@ struct Session {
     tunnel: Option<ManagedProcess>,
     public_url: String,
     last_local_probe: Option<Instant>,
+    zrok_retry_at: Option<Instant>,
 }
 
 struct Slot {
@@ -516,6 +519,41 @@ impl Manager {
         let (w, secrets) = self.workspace(id)?;
         self.start_locked(w, secrets, &slot, &mut session)
     }
+
+    /// Called once by the native Desktop, after its tray and state are ready.
+    pub fn start_saved_zrok_workspaces(&self) {
+        for saved in self
+            .config()
+            .workspaces
+            .into_iter()
+            .filter(|w| w.access == "zrok")
+        {
+            let slot = self.slot(&saved);
+            let Ok(mut session) = slot.session.try_lock() else {
+                continue;
+            };
+            if self.ensure_active().is_err() {
+                break;
+            }
+            let Ok((workspace, secrets)) = self.workspace(&saved.id) else {
+                continue;
+            };
+            if workspace.access != "zrok" || slot.status.lock().unwrap().state != "stopped" {
+                continue;
+            }
+            if let Err(error) =
+                core::validate_override(&workspace.core_command, Path::new(&workspace.path))
+            {
+                self.update(&slot, |status| {
+                    status.state = "error".into();
+                    status.local_state = "error".into();
+                    status.local_message = events::redact(&error.to_string(), &secrets);
+                });
+                continue;
+            }
+            let _ = self.start_locked(workspace, secrets, &slot, &mut session);
+        }
+    }
     fn start_locked(
         &self,
         w: Workspace,
@@ -779,6 +817,7 @@ impl Manager {
         slot: &Slot,
         session: &mut Session,
     ) {
+        session.zrok_retry_at = None;
         self.update(slot, |status| status.public_checked_at = None);
         if let Some(old) = session.tunnel.as_mut() {
             if let Err(error) = old.stop() {
@@ -850,6 +889,9 @@ impl Manager {
                         Ok(()) => session.tunnel = None,
                         Err(cleanup) => message.push_str(&format!("\nTunnel cleanup is not confirmed. Retry Stop or public access: {cleanup:#}")),
                     }
+                }
+                if w.access == "zrok" && session.tunnel.is_none() {
+                    session.zrok_retry_at = Some(Instant::now() + ZROK_RETRY_DELAY);
                 }
                 self.update(slot, |s| {
                     s.public_state = "error".into();
@@ -1066,6 +1108,9 @@ impl Manager {
                     let cleanup = t.stop();
                     if cleanup.is_ok() {
                         session.tunnel = None;
+                        if w.access == "zrok" {
+                            session.zrok_retry_at = Some(Instant::now() + ZROK_RETRY_DELAY);
+                        }
                     }
                     let secrets = &secret;
                     self.update(&slot,|s|{
@@ -1080,6 +1125,15 @@ impl Manager {
                         s.public_checked_at = None;
                     });
                 }
+            }
+            if w.access == "zrok"
+                && self.ensure_active().is_ok()
+                && session.runtime.is_some()
+                && session.tunnel.is_none()
+                && session.zrok_retry_at.is_some_and(|at| Instant::now() >= at)
+                && slot.status.lock().unwrap().local_state == "ready"
+            {
+                self.start_tunnel_inner(&w, &secret, &slot, session);
             }
         }
     }

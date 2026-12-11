@@ -608,7 +608,7 @@ fn main() {
                 }
             };
             let labels = tray_labels(&manager.settings().language);
-            app.manage(manager);
+            app.manage(manager.clone());
             #[cfg(unix)]
             listen_for_second_instance(app.handle().clone());
             let show_item =
@@ -632,6 +632,7 @@ fn main() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+            tauri::async_runtime::spawn_blocking(move || manager.start_saved_zrok_workspaces());
             Ok(())
         })
         .on_window_event(|window, event| {
