@@ -1,6 +1,6 @@
 export const RECOMMENDED_CORE_VERSION = "0.5.0";
 
-export type Access = "local" | "quick" | "named" | "frp";
+export type Access = "local" | "quick" | "named" | "frp" | "zrok";
 export interface Workspace {
   id: string;
   name: string;
@@ -15,6 +15,9 @@ export interface Workspace {
   coreVersion: string;
   tunnelName: string;
   credentialsFile: string;
+  zrokExecutable?: string;
+  zrokNamespace?: string;
+  zrokName?: string;
   tokenConfigured: boolean;
 }
 export interface Secrets {
@@ -100,6 +103,9 @@ export const blankWorkspace = (): Workspace => ({
   coreVersion: RECOMMENDED_CORE_VERSION,
   tunnelName: "",
   credentialsFile: "",
+  zrokExecutable: "",
+  zrokNamespace: "public",
+  zrokName: "",
   tokenConfigured: false,
 });
 export const isActive = (s?: Status) =>
