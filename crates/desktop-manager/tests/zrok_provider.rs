@@ -15,6 +15,13 @@ use std::{
 // Child mode uses no network or account. Inspect argv, never launch a real provider.
 fn fixture(args: &[String]) {
     let mode = env::var("CTM_TEST_ZROK_MODE").unwrap();
+    let remote = std::path::PathBuf::from(env::var_os("CTM_TEST_ZROK_REMOTE").unwrap());
+    if args[0] == "delete" {
+        assert_eq!(args, ["delete", "share", "owned-session"]);
+        assert_eq!(std::fs::read_to_string(&remote).unwrap(), "owned-session");
+        std::fs::remove_file(remote).unwrap();
+        return;
+    }
     if args[0] == "list" {
         assert_eq!(
             args,
@@ -23,10 +30,18 @@ fn fixture(args: &[String]) {
         if mode == "account" {
             std::process::exit(2);
         }
-        println!(
-            "{}",
-            json!([{"name":"fixture","namespaceToken":"public","reserved":mode!="temporary","shareToken":if mode=="busy" {"held"} else {""}}])
-        );
+        let token = if mode == "busy" {
+            "held".to_string()
+        } else {
+            std::fs::read_to_string(remote).unwrap_or_default()
+        };
+        let response = json!([{
+            "name": "fixture",
+            "namespaceToken": "public",
+            "reserved": mode != "temporary",
+            "shareToken": token
+        }]);
+        println!("{response}");
         return;
     }
     assert_eq!(args[0], "share");
@@ -58,6 +73,7 @@ fn fixture(args: &[String]) {
         }
         assert_ne!(SetConsoleCtrlHandler(Some(on_break), 1), 0);
     }
+    std::fs::write(&remote, "owned-session").unwrap();
     eprintln!("sensitive fixture only: /mcp?token=private-fixture-value");
     eprintln!("access your zrok share at the following endpoints:");
     eprintln!(" https://fixture.example.test");
@@ -87,12 +103,17 @@ fn main() {
         std::process::exit(code);
     }
     let args: Vec<_> = env::args().skip(1).collect();
-    if args.first().is_some_and(|a| a == "list" || a == "share") {
+    if args
+        .first()
+        .is_some_and(|a| matches!(a.as_str(), "list" | "share" | "delete"))
+    {
         fixture(&args);
         return;
     }
     let dir = tempfile::tempdir().unwrap();
     let flag = dir.path().join("started");
+    let remote = dir.path().join("remote");
+    env::set_var("CTM_TEST_ZROK_REMOTE", &remote);
     env::set_var("CTM_TEST_ZROK_STARTED", &flag);
     env::set_var("CTM_TEST_ZROK_RELEASED", dir.path().join("released"));
     let port = TcpListener::bind(("127.0.0.1", 0))
@@ -150,6 +171,18 @@ fn main() {
     let log = std::fs::read_to_string(dir.path().join("tunnel.log")).unwrap();
     assert!(log.contains("reserved endpoint ready"));
     assert!(!log.contains("private-fixture-value"));
+    // The local process is gone but the controller still holds the old share.
+    std::fs::write(&remote, "someone-else").unwrap();
+    assert!(rejected(&w, dir.path()));
+    assert_eq!(std::fs::read_to_string(&remote).unwrap(), "someone-else");
+    std::fs::write(&remote, "owned-session").unwrap();
+    let mut other = w.clone();
+    other.port = if w.port == 65535 { 65534 } else { w.port + 1 };
+    assert!(rejected(&other, dir.path()));
+    assert_eq!(std::fs::read_to_string(&remote).unwrap(), "owned-session");
+    let (mut recovered, _) = tunnel::start(&w, &Secrets::default(), dir.path()).unwrap();
+    recovered.stop().unwrap();
+    std::fs::remove_file(&remote).unwrap();
     // Exit a ready provider on demand. Manager's public endpoint must clear,
     // while the real local HTTP process remains healthy and on the same port.
     let crash = dir.path().join("requested-fixture-exit");

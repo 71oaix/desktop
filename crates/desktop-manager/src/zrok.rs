@@ -74,7 +74,7 @@ pub(crate) fn log_line(line: &str, origin: &str, awaiting: &mut bool) -> &'stati
     ""
 }
 
-fn reserved_name_available(bytes: &[u8], w: &Workspace) -> bool {
+fn reservation(exe: &Path, w: &Workspace) -> Result<String> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Name {
@@ -85,19 +85,31 @@ fn reserved_name_available(bytes: &[u8], w: &Workspace) -> bool {
         #[serde(default)]
         share_token: String,
     }
-    serde_json::from_slice::<Vec<Name>>(bytes).is_ok_and(|names| {
-        names.iter().any(|entry| {
-            entry.reserved
-                && entry.name == w.zrok_name
-                && entry.namespace_token == w.zrok_namespace
-                && entry.share_token.is_empty()
-        })
-    })
+    let bytes = controller(
+        exe,
+        &[
+            "list",
+            "names",
+            "--json",
+            "--namespace-token",
+            &w.zrok_namespace,
+        ],
+    )?;
+    let names: Vec<Name> = serde_json::from_slice(&bytes)
+        .map_err(|_| anyhow::anyhow!("Invalid zrok reservation response"))?;
+    let mut matching = names
+        .into_iter()
+        .filter(|entry| entry.name == w.zrok_name && entry.namespace_token == w.zrok_namespace);
+    if let Some(entry) = matching.next() {
+        if entry.reserved && matching.next().is_none() {
+            return Ok(entry.share_token);
+        }
+    }
+    bail!("zrok name is not confirmed reserved and available. No share was started.")
 }
 
-// This read-only query runs only when the operator starts a configured share.
-// Its response can contain other names and tokens: bound it in memory, never log it.
-fn check_reserved_name(exe: &Path, w: &Workspace) -> Result<()> {
+// Controller output may contain credentials. Bound it in memory and never log it.
+fn controller(exe: &Path, args: &[&str]) -> Result<Vec<u8>> {
     use std::io::Read;
     use std::process::Stdio;
     let mut cmd = Command::new(exe);
@@ -107,13 +119,7 @@ fn check_reserved_name(exe: &Path, w: &Workspace) -> Result<()> {
         cmd.creation_flags(0x08000000);
     }
     let mut child = cmd
-        .args([
-            "list",
-            "names",
-            "--json",
-            "--namespace-token",
-            &w.zrok_namespace,
-        ])
+        .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
@@ -149,7 +155,44 @@ fn check_reserved_name(exe: &Path, w: &Workspace) -> Result<()> {
     let rows = reader
         .join()
         .map_err(|_| anyhow::anyhow!("zrok reservation check failed"))??;
-    if rows.len() > 1024 * 1024 || !reserved_name_available(&rows, w) {
+    if rows.len() > 1024 * 1024 {
+        bail!("Oversized zrok controller response");
+    }
+    Ok(rows)
+}
+
+// Bind the receipt to one confirmed share, never to the reusable name alone.
+fn receipt(w: &Workspace, token: &str) -> Result<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    let identity = (
+        &w.id,
+        &w.zrok_namespace,
+        &w.zrok_name,
+        &w.public_url,
+        w.port,
+        token,
+    );
+    Ok(Sha256::digest(serde_json::to_vec(&identity)?).to_vec())
+}
+
+fn check_reserved_name(exe: &Path, w: &Workspace, state: &Path) -> Result<()> {
+    let token = reservation(exe, w)?;
+    if token.is_empty() {
+        return Ok(());
+    }
+    let saved = std::fs::read(state.join("zrok-owner.sha256")).unwrap_or_default();
+    if saved != receipt(w, &token)?
+        || token.starts_with('-')
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        bail!("zrok name is not confirmed reserved and available. No share was started.");
+    }
+    // Manager holds the exclusive home lock and the old child has stopped.
+    // A concurrent replacement has a different token. Never delete by name.
+    controller(exe, &["delete", "share", &token])?;
+    if !reservation(exe, w)?.is_empty() {
         bail!("zrok name is not confirmed reserved and available. No share was started.");
     }
     Ok(())
@@ -193,7 +236,7 @@ pub(crate) fn spawn(
     {
         bail!("Select a native zrok v2 .exe file");
     }
-    check_reserved_name(exe, w)?;
+    check_reserved_name(exe, w, state)?;
     #[cfg(windows)]
     let mut cmd = {
         let mut cmd = Command::new(std::env::current_exe()?);
@@ -245,7 +288,18 @@ pub(crate) fn wait_connected(
             .lines()
             .any(|line| line.trim() == "zrok: reserved endpoint ready")
         {
-            return Ok(w.public_url.trim_end_matches('/').to_owned());
+            // The controller may publish the mapping shortly after readiness.
+            match reservation(Path::new(&w.zrok_executable), w) {
+                Ok(token) if !token.is_empty() && process.alive() => {
+                    private_write(
+                        &log.with_file_name("zrok-owner.sha256"),
+                        &receipt(w, &token)?,
+                    )?;
+                    return Ok(w.public_url.trim_end_matches('/').to_owned());
+                }
+                Err(error) if Instant::now() >= deadline => return Err(error),
+                _ => thread::sleep(Duration::from_millis(500)),
+            }
         }
         if Instant::now() >= deadline {
             bail!("zrok did not confirm the configured public address. Check the reserved name and HTTPS origin.");
