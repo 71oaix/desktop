@@ -44,6 +44,17 @@ function validate(workspace: Workspace, t: Translate) {
       !/^https:\/\/[^/]+/.test(workspace.publicUrl))
   )
     return t("OAuth requires a stable HTTPS URL.");
+  if (
+    workspace.access === "zrok" &&
+    (!workspace.zrokExecutable?.trim() ||
+      !workspace.zrokNamespace?.trim() ||
+      !workspace.zrokName?.trim() ||
+      !workspace.publicUrl.trim())
+  ) {
+    return t(
+      "Enter the zrok executable, namespace, reserved name and HTTPS URL.",
+    );
+  }
   if (workspace.auth === "basic" && workspace.basicUsername.includes(":"))
     return t("Username cannot contain a colon.");
   return null;
@@ -191,14 +202,17 @@ export function WorkspaceModal({
       if (pageActive.current) setBusy(false);
     }
   }
-  async function browseCore() {
+  async function browseCore(forZrok = false) {
     if (!pageActive.current || lock.current || locked) return;
     lock.current = true;
     setBusy(true);
     clearError();
     try {
       const path = await api.pickCoreExecutable();
-      if (pageActive.current && path) setCorePath(path);
+      if (pageActive.current && path) {
+        if (forZrok) update({ zrokExecutable: path });
+        else setCorePath(path);
+      }
     } catch (e) {
       if (pageActive.current) fail(t(errorText(e)));
     } finally {
@@ -338,6 +352,21 @@ export function WorkspaceModal({
         }
       }
     }
+    if (
+      step === 1 &&
+      portText.trim() &&
+      (!/^\d+$/.test(portText.trim()) ||
+        Number(portText) < 1 ||
+        Number(portText) > 65535)
+    ) {
+      fail(
+        t(
+          "Enter a whole port number from 1 to 65535, or leave blank for automatic.",
+        ),
+        "port",
+      );
+      return;
+    }
     const invalid = step === 1 ? validate(draft, t) : null;
     if (invalid) {
       fail(invalid);
@@ -350,6 +379,9 @@ export function WorkspaceModal({
     const mode = value as Access;
     update({
       access: mode,
+      ...(mode === "zrok" && !draft.zrokNamespace
+        ? { zrokNamespace: "public" }
+        : {}),
       auth:
         mode === "local"
           ? "noauth"
@@ -422,6 +454,7 @@ export function WorkspaceModal({
           { value: "local", label: t("Only this device") },
           { value: "quick", label: t("Temporary sharing") },
           { value: "named", label: t("Stable public access") },
+          { value: "zrok", label: t("Reserved zrok v2 tunnel") },
           { value: "frp", label: t("FRP / existing HTTPS proxy") },
         ]}
       />
@@ -438,9 +471,11 @@ export function WorkspaceModal({
             {t(
               draft.access === "quick"
                 ? "This URL changes after a restart. Use a named tunnel for a stable address and browser authentication."
-                : draft.access === "frp"
-                  ? "Configure and run your external proxy separately. Desktop verifies the public endpoint."
-                  : "Use an existing tunnel token, or save this workspace and authorize Cloudflare below.",
+                : draft.access === "zrok"
+                  ? "Use an existing zrok account and reserved name. Desktop manages only its own tunnel."
+                  : draft.access === "frp"
+                    ? "Configure and run your external proxy separately. Desktop verifies the public endpoint."
+                    : "Use an existing tunnel token, or save this workspace and authorize Cloudflare below.",
             )}
           </Alert>
           <Select
@@ -469,6 +504,46 @@ export function WorkspaceModal({
                 : [{ value: "oauth", label: t("Browser sign-in (OAuth)") }]),
             ]}
           />
+          {draft.access === "zrok" && (
+            <>
+              <TextInput
+                required
+                label={t("zrok v2 executable")}
+                value={draft.zrokExecutable || ""}
+                onChange={(e) =>
+                  update({ zrokExecutable: e.currentTarget.value })
+                }
+                disabled={busy || locked}
+                rightSectionWidth={92}
+                rightSection={
+                  <Button
+                    size="compact-sm"
+                    variant="light"
+                    disabled={busy || locked || !backendAvailable()}
+                    onClick={() => void browseCore(true)}
+                  >
+                    {t("Browse")}
+                  </Button>
+                }
+              />
+              <TextInput
+                required
+                label={t("zrok namespace")}
+                value={draft.zrokNamespace || ""}
+                onChange={(e) =>
+                  update({ zrokNamespace: e.currentTarget.value })
+                }
+                disabled={busy || locked}
+              />
+              <TextInput
+                required
+                label={t("Reserved zrok name")}
+                value={draft.zrokName || ""}
+                onChange={(e) => update({ zrokName: e.currentTarget.value })}
+                disabled={busy || locked}
+              />
+            </>
+          )}
           {draft.access !== "quick" && (
             <TextInput
               label={t("Public HTTPS URL")}
@@ -610,7 +685,7 @@ export function WorkspaceModal({
           )}
         </Text>
       </div>
-      {edit && (
+      {
         <TextInput
           label={t("Port")}
           placeholder={t("Automatic")}
@@ -625,7 +700,7 @@ export function WorkspaceModal({
           }}
           disabled={busy || locked}
         />
-      )}
+      }
     </Stack>
   );
   return (
@@ -780,7 +855,9 @@ export function WorkspaceModal({
                         ? "Temporary Quick Tunnel"
                         : draft.access === "named"
                           ? "Stable Cloudflare tunnel"
-                          : "Managed by external proxy",
+                          : draft.access === "zrok"
+                            ? "Reserved zrok v2 tunnel"
+                            : "Managed by external proxy",
                   )}
                 </Badge>
                 <Badge variant="light" color="gray">

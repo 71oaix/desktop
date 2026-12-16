@@ -44,6 +44,12 @@ pub struct Workspace {
     #[serde(default)]
     pub credentials_file: String,
     #[serde(default)]
+    pub zrok_executable: String,
+    #[serde(default)]
+    pub zrok_namespace: String,
+    #[serde(default)]
+    pub zrok_name: String,
+    #[serde(default)]
     pub token_configured: bool,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]

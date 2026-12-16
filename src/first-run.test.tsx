@@ -141,6 +141,50 @@ describe.each(["en", "zh"] as const)("first-run guidance in %s", (language) => {
     expect(count("start_workspace")).toBe(1);
   });
 
+  it("creates an authenticated reserved zrok workspace with an explicit port", async () => {
+    snapshot.workspaces = [];
+    snapshot.statuses = [];
+    await mount();
+    await click(t("Create your first workspace"));
+    const dialog = screen.getByRole("dialog");
+    const fields = within(dialog);
+    const fill = (label: string, value: string) =>
+      fireEvent.change(fields.getByLabelText(t(label), { exact: false }), {
+        target: { value },
+      });
+    fill("Workspace name", "Personal test");
+    fill("Folder path", "/test-fixtures/sandbox");
+    await click(t("Continue"), dialog);
+    fireEvent.click(fields.getByLabelText(t("Access"), { selector: "input" }));
+    fireEvent.click(
+      screen.getByRole("option", { name: t("Reserved zrok v2 tunnel") }),
+    );
+    fill("zrok v2 executable", "/fixtures/zrok2");
+    fill("zrok namespace", "public");
+    fill("Reserved zrok name", "demo");
+    fill("Public HTTPS URL", "https://demo.example.test");
+    fill("Port", "65536");
+    await click(t("Continue"), dialog);
+    expect(fields.getByLabelText(t("Port"))).toBeTruthy();
+    fill("Port", "45678");
+    await click(t("Continue"), dialog);
+    await click(t("Create and start"), dialog);
+    expect(invoke).toHaveBeenCalledWith(
+      "save_workspace",
+      expect.objectContaining({
+        workspace: expect.objectContaining({
+          access: "zrok",
+          auth: "bearer",
+          port: 45678,
+          zrokExecutable: "/fixtures/zrok2",
+          zrokNamespace: "public",
+          zrokName: "demo",
+          publicUrl: "https://demo.example.test",
+        }),
+      }),
+    );
+  });
+
   it("offers a pinned recommended version, and does not install on navigation", async () => {
     snapshot.workspaces = [];
     snapshot.statuses = [];

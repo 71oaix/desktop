@@ -382,26 +382,17 @@ fn run_stage(stage: &str) -> Result<()> {
                 "Failed install changed the persisted configuration"
             );
             let attempts_after = install_attempts(&home)?;
-            let failed_attempts: Vec<_> = attempts_after.difference(&attempts_before).collect();
             ensure!(
-                failed_attempts.len() == 1,
-                "Real installer did not create one isolated attempt"
-            );
-            ensure!(
-                failed_attempts[0].join("pyvenv.cfg").is_file(),
-                "Failure occurred before uv created the real venv"
-            );
-            ensure!(
-                !failed_attempts[0]
-                    .join(if cfg!(windows) {
-                        "Scripts/coding-tools-mcp.exe"
-                    } else {
-                        "bin/coding-tools-mcp"
-                    })
-                    .exists(),
-                "Failed install unexpectedly supplied a core executable"
+                attempts_after == attempts_before,
+                "Installer left an unexpected environment after a clean failure"
             );
             let log = fs::read_to_string(home.join("core-install.log"))?;
+            // The installer drops its temporary venv on an ordinary failure,
+            // so use the real uv log (not a retained directory) as evidence.
+            ensure!(
+                log.contains("Creating virtual environment") && log.contains("resolving dependencies"),
+                "Failure occurred before the real venv/resolver steps: {log}"
+            );
             ensure!(
                 log.contains("offline") || log.contains("network is disabled"),
                 "Failure did not establish the offline resolver boundary: {log}"

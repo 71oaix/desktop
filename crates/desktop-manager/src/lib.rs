@@ -9,5 +9,6 @@ pub mod supervisor;
 pub mod tunnel;
 #[cfg(windows)]
 mod windows_ports;
+mod zrok;
 pub use runtime::Manager;
 pub type Error = anyhow::Error;

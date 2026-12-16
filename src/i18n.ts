@@ -1,5 +1,41 @@
 export type Language = "en" | "zh";
 const zh: Record<string, string> = {
+  "Reserved zrok v2 tunnel": "zrok v2 保留名称隧道",
+  "Use an existing zrok account and reserved name. Desktop manages only its own tunnel.":
+    "使用现有 zrok 账号和保留名称。Desktop 只管理它启动的隧道。",
+  "zrok v2 executable": "zrok v2 可执行文件",
+  "zrok namespace": "zrok 命名空间",
+  "Reserved zrok name": "zrok 保留名称",
+  "Enter the zrok executable, namespace, reserved name and HTTPS URL.":
+    "请填写 zrok 可执行文件、命名空间、保留名称和 HTTPS 地址。",
+  "Connecting zrok; local MCP is ready": "正在连接 zrok；本地 MCP 已就绪",
+  "zrok process exited. Local MCP is still available; retry public access.":
+    "zrok 进程已退出。本地 MCP 仍可用，可重试公网连接。",
+  "zrok name is not confirmed reserved and available. No share was started.":
+    "未能确认此 zrok 名称已保留且未占用。未启动共享。",
+  "Cannot verify the reserved zrok name. Check the account, namespace and controller connection.":
+    "无法核验 zrok 保留名称。请检查账号、命名空间和控制器连接。",
+  "zrok v2 executable not found. Local MCP remains available.":
+    "未找到 zrok v2 可执行文件。本地 MCP 仍可用。",
+  "zrok did not confirm the configured public address. Check the reserved name and HTTPS origin.":
+    "zrok 未确认配置的公网地址，请检查保留名称和 HTTPS 地址。",
+  "Enter a valid zrok namespace and reserved name":
+    "请输入有效的 zrok 命名空间和保留名称",
+  "Choose the absolute path to an installed zrok v2 executable":
+    "请选择已安装的 zrok v2 可执行文件的绝对路径",
+  "Select a native zrok v2 .exe file": "请选择原生 zrok v2 .exe 可执行文件",
+  "zrok has not confirmed an active reserved endpoint":
+    "zrok 尚未确认保留地址正在使用",
+  "zrok reservation check timed out or failed. No share was started.":
+    "zrok 保留名称核验超时或失败，未启动共享。",
+  "zrok account not enabled or unauthorized. Local MCP remains available.":
+    "zrok 账号环境未启用或未获授权。本地 MCP 仍可用。",
+  "zrok reserved name unavailable. Local MCP remains available.":
+    "zrok 保留名称不可用。本地 MCP 仍可用。",
+  "zrok exited before confirming the configured public address. Check the account and reserved name.":
+    "zrok 在确认公网地址前已退出。请检查账号和保留名称。",
+  "The local zrok process stopped, but remote share release is not confirmed. Check the reserved name before retrying.":
+    "本地 zrok 进程已停止，但远端共享是否释放尚未确认。重试前请检查保留名称。",
   "Install core": "安装核心",
   "First setup needs internet to download the Core and, if needed, Python.":
     "首次设置需要联网下载核心，并在需要时下载 Python。",

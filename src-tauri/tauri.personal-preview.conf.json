@@ -1,0 +1,24 @@
+{
+  "productName": "CTM Personal Preview",
+  "mainBinaryName": "ctm-personal-preview",
+  "identifier": "org.codingtoolsmcp.desktop.personal-preview",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "CTM Personal Preview",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 840,
+        "minHeight": 600
+      }
+    ]
+  },
+  "bundle": {
+    "targets": ["nsis"],
+    "useLocalToolsDir": true,
+    "windows": {
+      "nsis": { "installMode": "currentUser" }
+    }
+  }
+}

@@ -9,6 +9,20 @@ use tauri_plugin_dialog::{
     DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
 };
 type AppManager = Arc<Manager>;
+
+const PERSONAL_PREVIEW_ID: &str = "org.codingtoolsmcp.desktop.personal-preview";
+
+// An opt-in build has a distinct application identifier and state directory.
+fn desktop_home(identifier: &str) -> Result<std::path::PathBuf, desktop_manager::Error> {
+    Manager::default_home().map(|home| {
+        if identifier == PERSONAL_PREVIEW_ID {
+            home.with_file_name(".coding-tools-mcp-desktop-personal-preview")
+        } else {
+            home
+        }
+    })
+}
+
 async fn work<T: Send + 'static>(
     manager: AppManager,
     f: impl FnOnce(&Manager) -> std::result::Result<T, desktop_manager::Error> + Send + 'static,
@@ -347,7 +361,7 @@ fn startup_error(app: &tauri::App, error: desktop_manager::Error) {
         let _ = window.hide();
     }
     let handle = app.handle().clone();
-    let home = Manager::default_home().ok();
+    let home = desktop_home(app.config().identifier.as_str()).ok();
     let zh = home
         .as_ref()
         .is_some_and(|dir| Storage::preferred_language(dir) == "zh");
@@ -411,7 +425,7 @@ fn startup_error(app: &tauri::App, error: desktop_manager::Error) {
               failure: &'static str,
               action: fn(&Storage) -> Result<(), desktop_manager::Error>| {
             tauri::async_runtime::spawn_blocking(move || {
-                let result = Manager::default_home()
+                let result = desktop_home(handle.config().identifier.as_str())
                     .and_then(Storage::open)
                     .and_then(|s| action(&s));
                 match result {
@@ -487,9 +501,9 @@ fn startup_error(app: &tauri::App, error: desktop_manager::Error) {
 #[cfg(unix)]
 const INSTANCE_SOCKET: &str = "manager.sock";
 #[cfg(unix)]
-fn raise_running_instance() -> bool {
+fn raise_running_instance(identifier: &str) -> bool {
     use desktop_manager::storage::{Storage, LOCKED};
-    let Ok(home) = Manager::default_home() else {
+    let Ok(home) = desktop_home(identifier) else {
         return false;
     };
     match Storage::open(home.clone()) {
@@ -501,7 +515,7 @@ fn raise_running_instance() -> bool {
 }
 #[cfg(unix)]
 fn listen_for_second_instance(app: tauri::AppHandle) {
-    let Ok(home) = Manager::default_home() else {
+    let Ok(home) = desktop_home(app.config().identifier.as_str()) else {
         return;
     };
     // This process holds the configuration lock, so any socket is stale.
@@ -538,10 +552,11 @@ fn main() {
     if let Some(code) = desktop_manager::supervisor::run_if_requested() {
         std::process::exit(code);
     }
+    let context = tauri::generate_context!();
     #[cfg(windows)]
     require_webview2();
     #[cfg(unix)]
-    if raise_running_instance() {
+    if raise_running_instance(context.config().identifier.as_str()) {
         return;
     }
     let app = tauri::Builder::default()
@@ -553,7 +568,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AtomicBool::new(false))
         .setup(|app| {
-            let manager = match Manager::default_home().and_then(|home| {
+            let manager = match desktop_home(app.config().identifier.as_str()).and_then(|home| {
                 #[cfg(unix)]
                 let supervisor = Some(std::env::current_exe()?);
                 #[cfg(not(unix))]
@@ -593,7 +608,7 @@ fn main() {
                 }
             };
             let labels = tray_labels(&manager.settings().language);
-            app.manage(manager);
+            app.manage(manager.clone());
             #[cfg(unix)]
             listen_for_second_instance(app.handle().clone());
             let show_item =
@@ -617,6 +632,7 @@ fn main() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+            tauri::async_runtime::spawn_blocking(move || manager.start_saved_zrok_workspaces());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -676,7 +692,7 @@ fn main() {
             setup_named_tunnel,
             quit_app
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("Could not start Coding Tools MCP desktop");
     app.run(|app, event| {
         #[cfg(target_os = "macos")]

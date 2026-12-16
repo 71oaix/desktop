@@ -447,11 +447,17 @@ export function ConnectionsPage({
           </div>
           <div>
             <Title order={3} size="h4">
-              {t("Stable Cloudflare tunnel")}
+              {t(
+                workspace.access === "zrok"
+                  ? "Reserved zrok v2 tunnel"
+                  : "Stable Cloudflare tunnel",
+              )}
             </Title>
             <Text c="dimmed" size="sm">
               {t(
-                "Use your domain with a reusable tunnel and browser-based OAuth.",
+                workspace.access === "zrok"
+                  ? "Use an existing zrok account and reserved name. Desktop manages only its own tunnel."
+                  : "Use your domain with a reusable tunnel and browser-based OAuth.",
               )}
             </Text>
           </div>
@@ -460,9 +466,11 @@ export function ConnectionsPage({
           </Badge>
         </Group>
         <Text size="sm" c="dimmed" mb="md">
-          {t(
-            "Cloudflare will open your browser. Sign in and select a domain you own.",
-          )}
+          {workspace.access === "zrok"
+            ? `${t("Reserved zrok name")}: ${workspace.zrokNamespace}:${workspace.zrokName}`
+            : t(
+                "Cloudflare will open your browser. Sign in and select a domain you own.",
+              )}
         </Text>
         {workspace.access !== "named" ? (
           <Button

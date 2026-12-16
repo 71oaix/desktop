@@ -106,21 +106,34 @@ pub struct ManagedProcess {
 }
 impl ManagedProcess {
     pub fn spawn(command: &mut Command, log: PathBuf, secrets: Secrets) -> Result<Self> {
-        Self::spawn_inner(command, Some((log, secrets)), false)
+        Self::spawn_inner(command, Some((log, secrets, None)), false)
     }
     /// The command must have been constructed with process::command and a
     /// supervisor path, before its args/environment/current_dir were applied.
     #[cfg(unix)]
     pub fn spawn_supervised(command: &mut Command, log: PathBuf, secrets: Secrets) -> Result<Self> {
-        Self::spawn_inner(command, Some((log, secrets)), true)
+        Self::spawn_inner(command, Some((log, secrets, None)), true)
     }
     #[cfg(unix)]
     pub(crate) fn spawn_inherited(command: &mut Command) -> Result<Self> {
         Self::spawn_inner(command, None, false)
     }
+    pub(crate) fn spawn_zrok(
+        command: &mut Command,
+        log: PathBuf,
+        secrets: Secrets,
+        supervised: bool,
+        origin: &str,
+    ) -> Result<Self> {
+        Self::spawn_inner(
+            command,
+            Some((log, secrets, Some(origin.to_owned()))),
+            supervised,
+        )
+    }
     fn spawn_inner(
         command: &mut Command,
-        logging: Option<(PathBuf, Secrets)>,
+        logging: Option<(PathBuf, Secrets, Option<String>)>,
         supervised: bool,
     ) -> Result<Self> {
         command.stdin(if supervised {
@@ -173,8 +186,18 @@ impl ManagedProcess {
             path: PathBuf,
             secrets: Secrets,
             lock: Arc<Mutex<()>>,
+            zrok_origin: Option<String>,
         ) -> thread::JoinHandle<()> {
             thread::spawn(move || {
+                let mut awaiting_origin = false;
+                let mut render = |line: &[u8]| {
+                    let raw = String::from_utf8_lossy(line);
+                    if let Some(origin) = zrok_origin.as_deref() {
+                        crate::zrok::log_line(&raw, origin, &mut awaiting_origin).to_string()
+                    } else {
+                        redact(&raw, &secrets)
+                    }
+                };
                 let mut buf = [0u8; 4096];
                 let mut pending = Vec::new();
                 let mut discard = false;
@@ -182,9 +205,11 @@ impl ManagedProcess {
                     let n = input.read(&mut buf).unwrap_or_default();
                     if n == 0 {
                         if !pending.is_empty() && !discard {
-                            let text = redact(&String::from_utf8_lossy(&pending), &secrets);
+                            let text = render(&pending);
                             if let Ok(_g) = lock.lock() {
-                                let _ = append_log(&path, &text);
+                                if !text.is_empty() {
+                                    let _ = append_log(&path, &text);
+                                }
                             }
                         }
                         break;
@@ -197,10 +222,12 @@ impl ManagedProcess {
                             let text = if discard {
                                 "[Overlong log line omitted]\n".into()
                             } else {
-                                redact(&String::from_utf8_lossy(&pending), &secrets)
+                                render(&pending)
                             };
                             if let Ok(_g) = lock.lock() {
-                                let _ = append_log(&path, &text);
+                                if !text.is_empty() {
+                                    let _ = append_log(&path, &text);
+                                }
                             }
                             pending.clear();
                             discard = false;
@@ -212,14 +239,21 @@ impl ManagedProcess {
                 }
             })
         }
-        let readers = if let Some((log, secrets)) = logging {
+        let readers = if let Some((log, secrets, zrok_origin)) = logging {
             let stdout = pipe(
                 child.stdout.take().unwrap(),
                 log.clone(),
                 secrets.clone(),
                 lock.clone(),
+                zrok_origin.clone(),
             );
-            let stderr = pipe(child.stderr.take().unwrap(), log, secrets, lock);
+            let stderr = pipe(
+                child.stderr.take().unwrap(),
+                log,
+                secrets,
+                lock,
+                zrok_origin,
+            );
             vec![stdout, stderr]
         } else {
             vec![]
@@ -411,6 +445,8 @@ impl ManagedProcess {
             .unwrap_or(false)
     }
     pub fn stop(&mut self) -> Result<()> {
+        #[cfg(windows)]
+        let mut graceful_failed = false;
         // Do not discover a process tree from a PID that a foreign handler
         // might already have reaped and allowed the OS to reuse.
         #[cfg(unix)]
@@ -423,10 +459,16 @@ impl ManagedProcess {
                 // EOF asks the helper to stop/reap its separately owned group.
                 // Its normal cleanup is bounded by 3s graceful + 2s forced;
                 // allow headroom before applying our emergency fallback.
+                #[cfg(windows)]
+                let expected_graceful = self.alive();
                 drop(self.liveness.take());
                 let until = Instant::now() + Duration::from_secs(8);
                 while self.alive() && Instant::now() < until {
                     thread::sleep(Duration::from_millis(40));
+                }
+                #[cfg(windows)]
+                if expected_graceful && !self.succeeded() {
+                    graceful_failed = true;
                 }
                 self.metrics();
             }
@@ -471,6 +513,12 @@ impl ManagedProcess {
             // Every independently signaled PID still requires its original birth time.
             self.refresh_processes();
             for (pid, start) in self.descendants.iter().rev() {
+                // Windows zrok lives in a kill-on-close Job. If something is
+                // outside that Job it is not ours to signal, even if observed.
+                #[cfg(windows)]
+                if self.supervised {
+                    break;
+                }
                 if Self::identity_matches(&self.system, *pid, *start) {
                     if let Some(p) = self.system.process(Pid::from_u32(*pid)) {
                         let _ = p.kill();
@@ -504,6 +552,10 @@ impl ManagedProcess {
             reader
                 .join()
                 .map_err(|_| anyhow::anyhow!("Log reader failed"))?;
+        }
+        #[cfg(windows)]
+        if graceful_failed {
+            bail!("The local zrok process stopped, but remote share release is not confirmed. Check the reserved name before retrying.");
         }
         Ok(())
     }

@@ -4,6 +4,9 @@ This repository owns the Coding Tools MCP desktop application.
 
 ## Boundaries
 
+- Personal Edition decisions live in `docs/intention/`, `docs/specification/`, and `docs/implementation/`. Keep proposals separate from confirmed behavior.
+- Use isolated test configuration and temporary ports. Never start, stop, or replace the production Desktop, Core or tunnel during development. Do not commit host deployment parameters, credentials, or local runtime data.
+
 - Preserve the `mcp_desktop_client` import/package name and the `coding-tools-mcp-desktop` console entry point.
 - Treat `coding-tools-mcp` as an external runtime dependency. Do not import or duplicate core server implementation details here.
 - Runtime contracts, tool schemas, security behavior, tunnels shared with non-desktop users, and protocol behavior belong in `xyTom/coding-tools-mcp`.

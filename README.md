@@ -2,6 +2,8 @@
 
 A local-first **Rust + Tauri 2** application with a **React, TypeScript and Mantine** interface. It manages an external [Coding Tools MCP](https://github.com/xyTom/coding-tools-mcp) Python process. The Python server, MCP protocol, tools, permissions and OAuth implementation remain unchanged in their own repository.
 
+Personal Edition: [项目意图](docs/intention/intention.md) · [行为规格](docs/specification/specification.md) · [实现与验证](docs/implementation/implementation.md).
+
 ## First run
 
 1. Install a native desktop bundle, or build one below.
@@ -25,6 +27,7 @@ History displays the core's real structured events, including tool name, timesta
 - **Quick Tunnel:** temporary Cloudflare address; changes after a restart. Requires bearer, URL-token or username/password authentication. It is not a stable OAuth endpoint.
 - **Named Tunnel:** a reusable HTTPS hostname. Use an existing tunnel token/hostname, or explicitly authorize `cloudflared tunnel login`, then create a named tunnel and DNS route in the guided UI. The latter requires a domain on your Cloudflare account. The app confirms before creating DNS and never silently replaces another route.
 - **FRP:** reuse an externally managed FRP route. The app does not manage `frpc`.
+- **zrok v2:** use an installed executable, an enabled account and an existing reserved name. Enter the namespace, name and matching HTTPS origin in Access. Desktop rejects a missing, temporary or currently occupied reservation; it does not create or delete a name. Public access still requires MCP authentication. Stop the app's own connector to release the share before starting it again. If it reports that release is unconfirmed, resolve the reservation before retrying.
 
 ### Authentication methods
 

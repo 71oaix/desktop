@@ -20,6 +20,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const ZROK_RETRY_DELAY: Duration = Duration::from_secs(30);
+
 #[derive(Default)]
 struct Session {
     runtime: Option<ManagedProcess>,
@@ -28,6 +30,7 @@ struct Session {
     tunnel: Option<ManagedProcess>,
     public_url: String,
     last_local_probe: Option<Instant>,
+    zrok_retry_at: Option<Instant>,
 }
 
 struct Slot {
@@ -179,7 +182,7 @@ fn exit_note(code: Option<i32>) -> String {
 }
 
 fn validate_access(w: &Workspace, starting: bool) -> Result<()> {
-    if !["local", "quick", "named", "frp"].contains(&w.access.as_str()) {
+    if !["local", "quick", "named", "frp", "zrok"].contains(&w.access.as_str()) {
         bail!("Unknown access mode");
     }
     if !["noauth", "bearer", "url-token", "basic", "oauth"].contains(&w.auth.as_str()) {
@@ -198,10 +201,15 @@ fn validate_access(w: &Workspace, starting: bool) -> Result<()> {
     if w.access != "local" && w.auth == "noauth" {
         bail!("Public access requires bearer-token or OAuth authentication. Repair this workspace before starting it.");
     }
+    if w.access == "zrok" {
+        crate::zrok::validate(w)?;
+    }
     if w.access == "quick" && w.auth == "oauth" {
         bail!("OAuth needs a fixed public address. Choose a named tunnel or bearer authentication for a temporary tunnel.");
     }
-    if ["named", "frp"].contains(&w.access.as_str()) && (starting || !w.public_url.is_empty()) {
+    if ["named", "frp", "zrok"].contains(&w.access.as_str())
+        && (starting || !w.public_url.is_empty())
+    {
         tunnel::validate_public_url(&w.public_url)?;
     }
     if !w.core_command.is_empty() && w.core_command[0].trim().is_empty() {
@@ -384,7 +392,7 @@ impl Manager {
             w.basic_username = gateway::DEFAULT_USERNAME.into();
         }
         validate_access(&w, false)?;
-        if ["named", "frp"].contains(&w.access.as_str()) && !w.public_url.is_empty() {
+        if ["named", "frp", "zrok"].contains(&w.access.as_str()) && !w.public_url.is_empty() {
             tunnel::validate_public_url(&w.public_url)?;
             w.public_url = w.public_url.trim_end_matches('/').into();
         }
@@ -510,6 +518,41 @@ impl Manager {
         // completed since the initial lookup used to locate this stable slot.
         let (w, secrets) = self.workspace(id)?;
         self.start_locked(w, secrets, &slot, &mut session)
+    }
+
+    /// Called once by the native Desktop, after its tray and state are ready.
+    pub fn start_saved_zrok_workspaces(&self) {
+        for saved in self
+            .config()
+            .workspaces
+            .into_iter()
+            .filter(|w| w.access == "zrok")
+        {
+            let slot = self.slot(&saved);
+            let Ok(mut session) = slot.session.try_lock() else {
+                continue;
+            };
+            if self.ensure_active().is_err() {
+                break;
+            }
+            let Ok((workspace, secrets)) = self.workspace(&saved.id) else {
+                continue;
+            };
+            if workspace.access != "zrok" || slot.status.lock().unwrap().state != "stopped" {
+                continue;
+            }
+            if let Err(error) =
+                core::validate_override(&workspace.core_command, Path::new(&workspace.path))
+            {
+                self.update(&slot, |status| {
+                    status.state = "error".into();
+                    status.local_state = "error".into();
+                    status.local_message = events::redact(&error.to_string(), &secrets);
+                });
+                continue;
+            }
+            let _ = self.start_locked(workspace, secrets, &slot, &mut session);
+        }
     }
     fn start_locked(
         &self,
@@ -774,6 +817,7 @@ impl Manager {
         slot: &Slot,
         session: &mut Session,
     ) {
+        session.zrok_retry_at = None;
         self.update(slot, |status| status.public_checked_at = None);
         if let Some(old) = session.tunnel.as_mut() {
             if let Err(error) = old.stop() {
@@ -809,7 +853,12 @@ impl Manager {
         }
         self.update(slot, |s| {
             s.public_state = "connecting".into();
-            s.public_message = "Connecting Cloudflare; local MCP is ready".into();
+            s.public_message = if w.access == "zrok" {
+                "Connecting zrok; local MCP is ready"
+            } else {
+                "Connecting Cloudflare; local MCP is ready"
+            }
+            .into();
             s.public_endpoint.clear();
         });
         let result = (|| -> Result<String> {
@@ -840,6 +889,9 @@ impl Manager {
                         Ok(()) => session.tunnel = None,
                         Err(cleanup) => message.push_str(&format!("\nTunnel cleanup is not confirmed. Retry Stop or public access: {cleanup:#}")),
                     }
+                }
+                if w.access == "zrok" && session.tunnel.is_none() {
+                    session.zrok_retry_at = Some(Instant::now() + ZROK_RETRY_DELAY);
                 }
                 self.update(slot, |s| {
                     s.public_state = "error".into();
@@ -1010,7 +1062,7 @@ impl Manager {
                             "stopped"
                         }.into();
                         s.public_message = if tunnel_cleanup_pending {
-                            "Cloudflare cleanup is not confirmed. Retry Stop before editing or deleting."
+                            "Tunnel cleanup is not confirmed. Retry Stop before editing or deleting."
                         } else if w.access == "local" {
                             "Local access only"
                         } else {
@@ -1056,19 +1108,32 @@ impl Manager {
                     let cleanup = t.stop();
                     if cleanup.is_ok() {
                         session.tunnel = None;
+                        if w.access == "zrok" {
+                            session.zrok_retry_at = Some(Instant::now() + ZROK_RETRY_DELAY);
+                        }
                     }
                     let secrets = &secret;
                     self.update(&slot,|s|{
                         s.public_state="error".into();
                         s.cleanup_pending = session.tunnel.is_some() || (s.state == "error" && session.runtime.is_some());
                         s.public_message=match cleanup {
+                            Ok(()) if w.access == "zrok" => "zrok process exited. Local MCP is still available; retry public access.".into(),
                             Ok(()) => "Cloudflare process exited. Local MCP is still available; retry public access.".into(),
-                            Err(error) => events::redact(&format!("Cloudflare exited but cleanup is not confirmed. Retry Stop or public access: {error:#}"), secrets),
+                            Err(error) => events::redact(&format!("Tunnel exited but cleanup is not confirmed. Retry Stop or public access: {error:#}"), secrets),
                         };
                         s.public_endpoint.clear();
                         s.public_checked_at = None;
                     });
                 }
+            }
+            if w.access == "zrok"
+                && self.ensure_active().is_ok()
+                && session.runtime.is_some()
+                && session.tunnel.is_none()
+                && session.zrok_retry_at.is_some_and(|at| Instant::now() >= at)
+                && slot.status.lock().unwrap().local_state == "ready"
+            {
+                self.start_tunnel_inner(&w, &secret, &slot, session);
             }
         }
     }
@@ -1108,7 +1173,7 @@ impl Manager {
         self.ensure_active()?;
         let (w, _) = self.workspace(id)?;
         let slot = self.slot(&w);
-        let session = slot
+        let mut session = slot
             .session
             .try_lock()
             .map_err(|_| anyhow!("Workspace operation is in progress"))?;
@@ -1147,7 +1212,7 @@ impl Manager {
             if w.access != "local" {
                 push(
                     "Public discovery",
-                    self.probe_public(&w, &s, &slot, &session),
+                    self.probe_public(&w, &s, &slot, &mut session),
                 );
             }
         } else {
@@ -1194,8 +1259,16 @@ impl Manager {
         w: &Workspace,
         secrets: &Secrets,
         slot: &Slot,
-        session: &Session,
+        session: &mut Session,
     ) -> Result<String> {
+        // Never send MCP credentials to a user-entered zrok origin until the
+        // owned provider confirmed that exact endpoint and is still running.
+        if w.access == "zrok"
+            && (session.public_url.is_empty()
+                || !session.tunnel.as_mut().is_some_and(|child| child.alive()))
+        {
+            bail!("zrok has not confirmed an active reserved endpoint");
+        }
         let mut active = w.clone();
         if !session.public_url.is_empty() {
             active.public_url = session.public_url.clone();
@@ -1221,7 +1294,7 @@ impl Manager {
     pub fn check_public_route(&self, id: &str) -> Result<String> {
         let (w, _) = self.workspace(id)?;
         let slot = self.slot(&w);
-        let session = slot
+        let mut session = slot
             .session
             .try_lock()
             .map_err(|_| anyhow!("Workspace operation is in progress"))?;
@@ -1230,7 +1303,7 @@ impl Manager {
         if w.access == "local" {
             bail!("Local access only");
         }
-        self.probe_public(&w, &secrets, &slot, &session)
+        self.probe_public(&w, &secrets, &slot, &mut session)
     }
 
     pub fn export_diagnostics(&self, id: &str) -> Result<String> {

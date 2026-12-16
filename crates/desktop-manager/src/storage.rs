@@ -439,6 +439,9 @@ impl Storage {
                 core_version: "0.5.0".into(),
                 tunnel_name: String::new(),
                 credentials_file: String::new(),
+                zrok_executable: String::new(),
+                zrok_namespace: String::new(),
+                zrok_name: String::new(),
                 token_configured: !s.cloudflare_token.is_empty(),
             });
             config.secrets.insert(id, s);
